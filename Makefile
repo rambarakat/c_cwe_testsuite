@@ -27,6 +27,9 @@ all: $(TARGET)
 
 $(TARGET): $(SRCS) vulns.h
 	$(CC) $(CFLAGS) -o $(TARGET) $(SRCS) $(LDFLAGS)
+	
+asan: $(SRCS) vulns.h
+	$(CC) -fsanitize=address -g -fno-omit-frame-pointer -w -o $(TARGET) $(SRCS)
 
 clean:
 	rm -f $(TARGET)
