@@ -1,6 +1,8 @@
-CC      = gcc
-CFLAGS  = -fno-stack-protector -z execstack -no-pie -w
-TARGET  = seeve
+CC      ?= afl-clang-fast
+CFLAGS  += -O1 -g -fno-omit-frame-pointer -fsanitize=address
+LDFLAGS += -fsanitize=address
+TARGET  = target
+
 
 SRCS    = main.c \
           vulns/cwe_20.c \
@@ -24,7 +26,7 @@ SRCS    = main.c \
 all: $(TARGET)
 
 $(TARGET): $(SRCS) vulns.h
-	$(CC) $(CFLAGS) -o $(TARGET) $(SRCS)
+	$(CC) $(CFLAGS) -o $(TARGET) $(SRCS) $(LDFLAGS)
 
 clean:
 	rm -f $(TARGET)
