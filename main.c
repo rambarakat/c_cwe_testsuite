@@ -54,7 +54,7 @@ static const char *signame(int sig) {
     }
 }
 
-static void print_usage(void) {
+static void print_usage2(void) {
     printf("Usage: ./seeve <cwe-number> [test-number]\n");
     printf("       ./seeve list              -- show all available CWEs\n");
     printf("       ./seeve 119               -- run test 1 of CWE-119\n");
@@ -80,21 +80,61 @@ static cwe_entry_t *find_cwe(int cwe_nr) {
     return NULL;
 }
 
+static void print_usage(void) {
+    // Usage expects a single file path that contains the CWE number
+    fprintf(stderr, "Usage: ./out <file>\n");
+    fprintf(stderr, "The file must contain a decimal integer (CWE number) on the first line.\n");
+}
+
+// Reads the first integer found in the file and stores it in *out.
+// Returns 0 on success, non-zero on failure.
+static int read_first_int_from_file(const char *path, int *out) {
+    FILE *f = fopen(path, "r");
+    if (!f) {
+        fprintf(stderr, "Error: cannot open file '%s'\n", path);
+        return -1;
+    }
+
+    // Read a line (sufficient for a simple integer)
+    char buf[1024];
+    if (!fgets(buf, sizeof(buf), f)) {
+        fprintf(stderr, "Error: file '%s' is empty or unreadable\n", path);
+        fclose(f);
+        return -2;
+    }
+    fclose(f);
+
+    // Skip leading whitespace
+    char *p = buf;
+    while (*p && isspace((unsigned char)*p)) p++;
+
+    // Parse integer
+    char *end = NULL;
+    long v = strtol(p, &end, 10);
+    if (p == end) {
+        fprintf(stderr, "Error: no integer found in '%s'\n", path);
+        return -3;
+    }
+
+    *out = (int)v;
+    return 0;
+}
+
 int main(int argc, char **argv) {
-    if (argc < 2) {
+   // Expect exactly one argument: a file containing the CWE number
+    if (argc != 2) {
         print_usage();
         return 1;
     }
 
-    if (strcmp(argv[1], "list") == 0) {
-        print_list();
-        return 0;
-    }
+    const char *file_path = argv[1];
 
-    int cwe_nr = atoi(argv[1]);
-    int test_nr = 1;
-    if (argc >= 3) {
-        test_nr = atoi(argv[2]);
+    int cwe_nr = 0;
+    int test_nr = 1; // default test number; adjust if you later want to read it from file as well
+
+    if (read_first_int_from_file(file_path, &cwe_nr) != 0) {
+        // Error already printed by helper
+        return 1;
     }
 
     cwe_entry_t *entry = find_cwe(cwe_nr);
