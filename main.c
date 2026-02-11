@@ -10,8 +10,14 @@
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <signal.h>
+#include <ctype.h>
+#include <errno.h>
+#include <limits.h>
 
 #include "vulns.h"
+
+#define ARRAY_LEN(a) (sizeof(a) / sizeof((a)[0]))
+
 
 /* ---- CWE registry ---- */
 typedef struct {
@@ -22,44 +28,28 @@ typedef struct {
 } cwe_entry_t;
 
 static cwe_entry_t cwe_table[] = {
-    {  20, "Improper Input Validation",                          2, run_cwe_20  },
+//    {  20, "Improper Input Validation",                          2, run_cwe_20  },
     { 119, "Buffer Overflow (Bounds)",                           4, run_cwe_119 },
     { 120, "Buffer Copy without Size Check",                     1, run_cwe_120 },
     { 125, "Out-of-bounds Read",                                 4, run_cwe_125 },
-    { 134, "Format String",                                      2, run_cwe_134 },
-    { 170, "Improper Null Termination",                          1, run_cwe_170 },
-    { 190, "Integer Overflow / Wraparound",                      1, run_cwe_190 },
-    { 193, "Off-by-one Error",                                   1, run_cwe_193 },
-    { 195, "Signed to Unsigned Conversion",                      1, run_cwe_195 },
-    { 197, "Numeric Truncation",                                 1, run_cwe_197 },
-    { 369, "Divide by Zero",                                     4, run_cwe_369 },
+    //{ 134, "Format String",                                      2, run_cwe_134 },
+    //{ 170, "Improper Null Termination",                          1, run_cwe_170 },
+    //{ 190, "Integer Overflow / Wraparound",                      1, run_cwe_190 },
+    //{ 193, "Off-by-one Error",                                   1, run_cwe_193 },
+    //{ 195, "Signed to Unsigned Conversion",                      1, run_cwe_195 },
+    //{ 197, "Numeric Truncation",                                 1, run_cwe_197 },
+    //{ 369, "Divide by Zero",                                     4, run_cwe_369 },
     { 401, "Memory Leak",                                        1, run_cwe_401 },
     { 415, "Double Free",                                        1, run_cwe_415 },
     { 416, "Use After Free",                                     3, run_cwe_416 },
-    { 457, "Uninitialized Variable",                             1, run_cwe_457 },
+    //{ 457, "Uninitialized Variable",                             1, run_cwe_457 },
     { 476, "NULL Pointer Dereference",                           1, run_cwe_476 },
-    { 665, "Improper Initialization",                            1, run_cwe_665 },
+    //{ 665, "Improper Initialization",                            1, run_cwe_665 },
 };
 
 #define NUM_CWES (sizeof(cwe_table) / sizeof(cwe_table[0]))
 
-static const char *signame(int sig) {
-    switch (sig) {
-        case SIGSEGV: return "SIGSEGV (Segmentation Fault)";
-        case SIGFPE:  return "SIGFPE (Floating Point Exception / Div-by-Zero)";
-        case SIGABRT: return "SIGABRT (Abort)";
-        case SIGBUS:  return "SIGBUS (Bus Error)";
-        case SIGILL:  return "SIGILL (Illegal Instruction)";
-        default:      return "Unknown Signal";
-    }
-}
 
-static void print_usage2(void) {
-    printf("Usage: ./seeve <cwe-number> [test-number]\n");
-    printf("       ./seeve list              -- show all available CWEs\n");
-    printf("       ./seeve 119               -- run test 1 of CWE-119\n");
-    printf("       ./seeve 119 3             -- run test 3 of CWE-119\n");
-}
 
 static void print_list(void) {
     printf("=== seeve - Available Vulnerabilities ===\n\n");
@@ -78,6 +68,25 @@ static cwe_entry_t *find_cwe(int cwe_nr) {
             return &cwe_table[i];
     }
     return NULL;
+}
+
+static cwe_entry_t *find_nearest_cwe(int cwe_nr) {
+    if (NUM_CWES == 0)
+        return NULL;
+
+    cwe_entry_t *best = &cwe_table[0];
+    int best_diff = abs(cwe_table[0].cwe - cwe_nr);
+
+    for (int i = 1; i < (int)NUM_CWES; i++) {
+        int diff = abs(cwe_table[i].cwe - cwe_nr);
+
+        if (diff < best_diff) {
+            best = &cwe_table[i];
+            best_diff = diff;
+        }
+    }
+
+    return best;
 }
 
 static void print_usage(void) {
@@ -120,72 +129,83 @@ static int read_first_int_from_file(const char *path, int *out) {
     return 0;
 }
 
+int incr_file_int(const char *path) {
+    if (!path) { errno = EINVAL; return -1; }
+
+    FILE *f = fopen(path, "r+");
+    if (!f) {
+        f = fopen(path, "w+");
+        if (!f) return -1;
+    }
+
+    long val = 0;
+    if (fscanf(f, "%ld", &val) != 1) {
+        val = 0; 
+    }
+    val += 1;
+
+    // Zurück an den Anfang und Datei leeren
+    rewind(f);
+    int fd = fileno(f);
+    if (fd >= 0) (void)ftruncate(fd, 0);
+
+    if (fprintf(f, "%ld\n", val) < 0) { fclose(f); return -1; }
+    if (fflush(f) != 0) { fclose(f); return -1; }
+    if (fd >= 0) (void)fsync(fd); // optional: auf Platte schreiben
+
+    fclose(f);
+    return val;
+}
+
 int main(int argc, char **argv) {
-   // Expect exactly one argument: a file containing the CWE number
-    if (argc != 2) {
+    if (argc < 2) {
         print_usage();
         return 1;
     }
 
-    const char *file_path = argv[1];
+    if (strcmp(argv[1], "list") == 0) {
+        print_list();
+        return 0;
+    }
+    
+    // Chose cwe test based on input length (at least >10)
+    int l = strlen(argv[1]);
+    printf("strlen=%d\n",l);
 
-    int cwe_nr = 0;
-    int test_nr = 1; // default test number; adjust if you later want to read it from file as well
-
-    if (read_first_int_from_file(file_path, &cwe_nr) != 0) {
-        // Error already printed by helper
+    if (l < 10){
+    	return 0;
+    }
+    
+    size_t idx = l % ARRAY_LEN(cwe_table);
+   
+    printf("idx: %d\n",idx);
+    cwe_entry_t *entry = &cwe_table[idx];
+    
+    //cwe_entry_t *entry = find_nearest_cwe(cwe_nr);
+    if (!entry) {
         return 1;
     }
-
-    cwe_entry_t *entry = find_cwe(cwe_nr);
-    if (!entry) {
-        fprintf(stderr, "Unknown CWE number: %d\n", cwe_nr);
-        fprintf(stderr, "Use './seeve list' for available CWEs.\n");
-        return 1;
+    
+    int test_nr = 1;
+    /*if (argc >= 3) {
+        test_nr = atoi(argv[2]);
     }
 
     if (test_nr < 1 || test_nr > entry->num_tests) {
         fprintf(stderr, "CWE-%d has tests 1-%d. Test %d does not exist.\n",
                 cwe_nr, entry->num_tests, test_nr);
-        entry->run(0); /* prints available tests */
+        entry->run(0);
         return 1;
-    }
+    }*/
 
+	int cwe_nr = entry->cwe;
     printf("=== CWE-%d: %s (Test %d/%d) ===\n\n",
            cwe_nr, entry->name, test_nr, entry->num_tests);
 
-    /* fork() isolation: child runs the vuln, parent catches crashes */
-    fflush(stdout);
-    pid_t pid = fork();
+    // Run test
+    entry->run(test_nr);
 
-    if (pid < 0) {
-        perror("fork");
-        return 1;
-    }
-
-    if (pid == 0) {
-        /* Child: run the vulnerability */
-        entry->run(test_nr);
-        fflush(stdout);
-        _exit(0);
-    }
-
-    /* Parent: wait for child */
-    int status;
-    waitpid(pid, &status, 0);
-
-    printf("\n--- Result ---\n");
-    if (WIFEXITED(status)) {
-        int code = WEXITSTATUS(status);
-        if (code == 0) {
-            printf("Process exited normally (exit code 0)\n");
-        } else {
-            printf("Process exited with exit code %d\n", code);
-        }
-    } else if (WIFSIGNALED(status)) {
-        int sig = WTERMSIG(status);
-        printf("Process crashed with signal %d (%s)\n", sig, signame(sig));
-    }
+    printf("\n--- Done ---\n");
 
     return 0;
 }
